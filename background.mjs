@@ -12,6 +12,9 @@ const titleRequests = new Map();
 const pageNames = new Map();
 const previewResponses = new Map();
 const popupEnd = /class\s*=\s*["'][^"']*\bitemboximage\b[^"']*["'][^>]*>[\s\S]*?<\/div\s*>/i;
+const bodyEnd = /<\/body\s*>/i;
+const titleEnd = /<\/title\s*>/i;
+const han = /\p{Script=Han}/u;
 let writeQueue = Promise.resolve();
 
 async function request(url, type, refresh = false, stopAt = null, timeout = 45_000, priority = 'auto') {
@@ -32,7 +35,7 @@ async function request(url, type, refresh = false, stopAt = null, timeout = 45_0
       const chunk = await reader.read();
       if (chunk.done) break;
       text += chunk.value;
-      if (stopAt.test(text)) break;
+      if (typeof stopAt === 'function' ? stopAt(text) : stopAt.test(text)) break;
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -69,14 +72,15 @@ function catalogIndex(data) {
   return data.index;
 }
 
-function previewResponse(url, stopAt = null) {
-  const cached = previewResponses.get(url);
+function previewResponse(url, stopAt = null, includeHistory = false) {
+  const cacheKey = includeHistory ? 'history:' + url : url;
+  const cached = previewResponses.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.request;
   if (previewResponses.size >= 48) previewResponses.delete(previewResponses.keys().next().value);
   const pending = request(url, 'text', false, stopAt, 8_000);
-  previewResponses.set(url, { request: pending, expires: Date.now() + 20 * 60_000 });
+  previewResponses.set(cacheKey, { request: pending, expires: Date.now() + 20 * 60_000 });
   void pending.catch(() => {
-    if (previewResponses.get(url)?.request === pending) previewResponses.delete(url);
+    if (previewResponses.get(cacheKey)?.request === pending) previewResponses.delete(cacheKey);
   });
   return pending;
 }
@@ -109,6 +113,9 @@ async function updateCatalog(site, hint, previous, force) {
     const files = catalogFiles(text, site);
     const outcomes = await Promise.allSettled(LANGS.map(async lang => {
       if (!files[lang]) throw new Error(`缺少 ${lang} 索引地址`);
+      if (!force && previous?.files?.[lang] === files[lang] && previous.rows?.[lang]?.length) {
+        return previous.rows[lang];
+      }
       const rows = await request(files[lang], 'json', force);
       if (!Array.isArray(rows) || !rows.some(row => row?.label && row?.value)) {
         throw new Error(`${lang} 索引格式无效`);
@@ -117,11 +124,14 @@ async function updateCatalog(site, hint, previous, force) {
     }));
     const rows = { ...previous?.rows };
     const dates = { ...previous?.dates };
+    const versions = { ...previous?.files };
     const now = Date.now();
     outcomes.forEach((outcome, i) => {
       if (outcome.status === 'fulfilled') {
-        rows[LANGS[i]] = outcome.value;
-        dates[LANGS[i]] = now;
+        const lang = LANGS[i];
+        rows[lang] = outcome.value;
+        dates[lang] = now;
+        versions[lang] = files[lang];
       }
     });
     if (outcomes.every(outcome => outcome.status === 'rejected')) {
@@ -130,12 +140,12 @@ async function updateCatalog(site, hint, previous, force) {
     if (outcomes.some(outcome => outcome.status === 'rejected')) retryAfter.set(site, now + 60_000);
     else retryAfter.delete(site);
 
-    const result = { rows, dates, header };
+    const result = { rows, dates, header, files: versions };
     catalogIndex(result);
     catalogMemory.set(site, result);
     try {
       const cache = await caches.open(CATALOG_CACHE);
-      await cache.put(cacheKey(site), Response.json({ rows, dates, header, count: result.count }));
+      await cache.put(cacheKey(site), Response.json({ rows, dates, header, files: versions, count: result.count }));
     } catch (error) {
       console.warn('保存词条缓存失败', error);
     }
@@ -148,18 +158,24 @@ async function updateCatalog(site, hint, previous, force) {
   }
 }
 
-async function loadCatalog(site, hint, force = false) {
+async function loadCatalog(site, hint, { force = false, useCached = false } = {}) {
   const previous = await readCatalog(site);
   const cached = status(previous);
   if (!force && cached.languages.length === LANGS.length && !cached.stale && (!hint || previous.header === hint)) {
     return { data: previous, warning: '' };
   }
-  if (catalogRequests.has(site)) return catalogRequests.get(site);
   if (!force && (retryAfter.get(site) || 0) > Date.now()) {
     return { data: previous, warning: previous ? '部分索引暂时无法更新' : '暂时无法连接词条索引' };
   }
+  if (useCached && cached.count) return { data: previous, refreshPending: true };
+  const active = catalogRequests.get(site);
+  if (active) {
+    if (!force || active.force) return active.promise;
+    await active.promise;
+    return loadCatalog(site, hint, { force });
+  }
   const pending = updateCatalog(site, hint, previous, force);
-  catalogRequests.set(site, pending);
+  catalogRequests.set(site, { promise: pending, force });
   try {
     return await pending;
   } finally {
@@ -177,6 +193,16 @@ function decodeTitle(raw) {
   });
 }
 
+function remoteEntryName(text, lang) {
+  const rawTitle = text.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] || '';
+  const title = titleName(decodeTitle(rawTitle));
+  if (lang === 'us' || han.test(title)) return title;
+  // Deferred cards can leave the document title in English while the item tab has a localized name.
+  const heading = text.match(/<span\b[^>]*\bdata-tabname\s*=\s*(?:"[^"]*"|'[^']*')[^>]*>\s*<\/span\s*>\s*<h3\b[^>]*>([\s\S]*?)<\/h3\s*>/i)?.[1];
+  const localized = heading && decodeTitle(heading.replace(/<[^>]*>/gu, '')).trim();
+  return localized && han.test(localized) ? localized : title;
+}
+
 async function fetchName(site, lang, path, force) {
   const target = entryUrl(site, lang, path);
   if (!target) return null;
@@ -185,11 +211,11 @@ async function fetchName(site, lang, path, force) {
   if (titleRequests.has(target)) return titleRequests.get(target);
   const pending = (async () => {
     try {
-      const { text, url } = await request(target, 'text', force, /<\/title\s*>/i, 12_000, 'low');
+      const stopAt = lang === 'us' ? titleEnd : text => han.test(remoteEntryName(text, lang)) || bodyEnd.test(text);
+      const { text, url } = await request(target, 'text', force, stopAt, 12_000, 'low');
       const located = parseEntryUrl(url);
       if (located?.site !== site || located.lang !== lang) return null;
-      const raw = text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '';
-      const name = titleName(decodeTitle(raw));
+      const name = remoteEntryName(text, lang);
       return name ? { name, path: located.path } : null;
     } catch {
       return null;
@@ -231,19 +257,26 @@ async function resolveEntry(page, message, recordVisit) {
   const { site, path, lang } = page;
   const label = titleName(typeof message.title === 'string' ? message.title.slice(0, 300) : '');
   const hint = headerUrl(message.header, site);
-  const refreshed = message.force ? await loadCatalog(site, hint, true) : null;
+  const refreshed = message.force ? await loadCatalog(site, hint, { force: true }) : null;
   const cached = refreshed ? refreshed.data : await readCatalog(site);
   const stored = cached?.index ? findEntry(cached.index, path) : findEntryInRows(cached?.rows, path);
   const names = { ...stored?.names };
   const paths = { ...stored?.paths, [lang]: path };
-  if (label && !names[lang]) names[lang] = label;
+  if (label && (!names[lang] || (lang !== 'us' && han.test(label) && !han.test(names[lang])))) names[lang] = label;
   if (!stored && !label) return null;
   const entry = { path: stored?.path || path, lang, names, paths, descriptions: stored?.descriptions || {} };
   if (recordVisit) {
     await remember(site, 'visits', entry);
     return { entry };
   }
-  const missing = LANGS.filter(locale => !names[locale]);
+  const nameKey = name => entryKey(name).replace(/[\s_]+/gu, ' ').trim();
+  const englishKey = nameKey(names.us || path);
+  const missing = LANGS.filter(locale => !names[locale] ||
+    (locale !== 'us' && !han.test(names[locale]) && nameKey(names[locale]) === englishKey));
+  if (message.cachedOnly) {
+    for (const locale of missing) delete names[locale];
+    return { entry, missingNames: !!missing.length };
+  }
   await Promise.all(missing.map(async locale => {
     const matched = await fetchName(site, locale, path, message.force === true);
     if (matched) {
@@ -269,7 +302,8 @@ async function handle(message, sender) {
         if (page && nativeHoverUrl(page.url, target)) return { text: page.text };
       }
     }
-    const page = await previewResponse(target, popupEnd);
+    const includeHistory = message.includeHistory === true;
+    const page = await previewResponse(target, includeHistory ? bodyEnd : popupEnd, includeHistory);
     const result = parseEntryUrl(page.url);
     return result?.site === source.site && result.lang === 'us' &&
       entryKey(result.path) === entryKey(source.path) ? { text: page.text } : {};
@@ -345,10 +379,14 @@ async function handle(message, sender) {
     return parsed?.site === site && parsed.lang === lang ? page : { text: '', url: target };
   }
   if (message.type === 'search' || message.type === 'refresh') {
-    const { data, warning } = await loadCatalog(site, headerUrl(message.header, site), message.type === 'refresh');
+    const force = message.type === 'refresh';
+    const { data, warning, refreshPending } = await loadCatalog(site, headerUrl(message.header, site), {
+      force,
+      useCached: !force && !message.waitForUpdate,
+    });
     const query = typeof message.query === 'string' ? message.query.slice(0, 160) : '';
     const results = data && query ? searchCatalog(catalogIndex(data), query) : [];
-    return { status: status(data), warning, results };
+    return { status: status(data), warning, results, refreshPending };
   }
   if (message.type === 'set-favorite') {
     const { path, names, paths, descriptions, lang } = message.entry || {};

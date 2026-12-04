@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PoEDB 三语索引",
-  "version": "1.11.1",
+  "version": "1.11.3",
   "description": "在 PoEDB 和 PoE2DB 搜索、对照及复制简中、繁中、英文词条。",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "clipboardWrite"],

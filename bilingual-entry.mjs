@@ -20,6 +20,18 @@ export function previewEntryCard(root) {
   return root.querySelector(cardSelector);
 }
 
+export function historicalEntryCards(card) {
+  const versions = new Map();
+  for (const block of card?.closest('.tab-pane')?.children || []) {
+    const label = block.firstElementChild?.textContent.trim();
+    const version = label?.match(/^(?:Version\s+|版本\s*|v)(\d+(?:\.\d+)+[a-z]?)$/iu)?.[1]?.toLowerCase();
+    if (!version) continue;
+    const cards = block.querySelectorAll(':scope > .d-flex > ' + cardSelector);
+    if (cards.length === 1) versions.set(version, versions.has(version) ? null : cards[0]);
+  }
+  return versions;
+}
+
 export function parseEnglishEntry(html) {
   const template = document.createElement('template');
   template.innerHTML = html;

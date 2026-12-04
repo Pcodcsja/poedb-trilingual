@@ -19,7 +19,7 @@ const shortLanguage = { cn: '简', tw: '繁', us: 'EN' };
 const queryInput = $('#query');
 const fontSizeSelect = $('#font-size');
 const state = { site: 'poe2', view: 'search', kind: 'visits', settings: { ...DEFAULTS }, page: null, source: null,
-  current: null, status: {}, searches: {}, refreshing: new Set(), historyExpanded: false };
+  current: null, currentPending: false, status: {}, searches: {}, refreshing: new Set(), historyExpanded: false };
 const favorites = Object.fromEntries(Object.keys(SITES).map(site => [site, new Map()]));
 const RECENT_PREVIEW_COUNT = 4;
 const FAVORITE_PREVIEW_COUNT = 3;
@@ -33,6 +33,7 @@ let previewTimer;
 let previewSequence = 0;
 const previewCache = new Map();
 const nativeHoverIndexes = new Map();
+const warmingIndexes = new Set();
 
 function element(tag, className, label) {
   const node = document.createElement(tag);
@@ -210,19 +211,31 @@ function bindSkillPreview(target, entry, site, lang) {
       };
       try {
         const direct = await findNativeHover(site, lang, path);
-        if (await showNative({ hoverUrl: direct }) || !stillHovered()) return;
-        let result = await loadPreview(site, lang, path);
         if (!stillHovered()) return;
-        if (!result?.markup && category !== 'unknown' && !direct) {
+        let detail;
+        const readDetail = () => detail ??= loadPreview(site, lang, path).catch(() => null);
+        if (direct) {
+          const preload = setTimeout(() => {
+            if (stillHovered()) void readDetail();
+          }, 500);
+          try {
+            if (await showNative({ hoverUrl: direct }) || !stillHovered()) return;
+          } finally {
+            clearTimeout(preload);
+          }
+        }
+        let result = await readDetail();
+        if (!stillHovered()) return;
+        if (!result?.markup && category !== 'unknown') {
           const entryPage = entryUrl(site, lang, path);
           const index = await homepageHoverIndex(site, lang);
           const hoverUrl = nativeHoverUrl(index.get(skillLinkKey(entryPage)), entryPage);
-          if (hoverUrl && stillHovered()) {
+          if (hoverUrl && hoverUrl !== direct && stillHovered()) {
             if (site === state.source?.site) {
               if (await showNative({ hoverUrl }) || !stillHovered()) return;
             } else {
-              const page = await call('preview-hover-fragment', { site, lang, path, hoverUrl });
-              result = { page, markup: parseNativePreview(page.text, page.url) };
+              const page = await call('preview-hover-fragment', { site, lang, path, hoverUrl }).catch(() => null);
+              if (page?.text) result = { page, markup: parseNativePreview(page.text, page.url) };
             }
           }
         }
@@ -365,7 +378,7 @@ function renderCurrent() {
       if (lang === state.page.lang) link.setAttribute('aria-current', 'true');
       item.append(link, iconButton(`复制${LANGUAGE[lang]}名称`, 'copy', () => void copy(name)));
     } else {
-      item.append(element('span', 'empty-name', '暂无名称'));
+      item.append(element('span', 'empty-name', state.currentPending ? '读取中…' : '暂无名称'));
     }
     group.append(item);
   }
@@ -403,7 +416,7 @@ function renderStatus() {
     const available = languages.map(lang => LANGUAGE[lang]).join(' / ');
     status.textContent = data.count ? `${available} · ${data.count.toLocaleString('zh-CN')} 条` : available;
   }
-  detail.textContent = data?.updatedAt ? `索引更新时间 ${shortDate(data.updatedAt)} · ${languages.length}/3 语种` : '首次搜索时加载三语索引';
+  detail.textContent = data?.updatedAt ? `索引更新时间 ${shortDate(data.updatedAt)} · ${languages.length}/3 语种` : '使用搜索框时加载三语索引';
   $('#refresh').disabled = loading;
   $('#refresh').textContent = loading ? '更新中…' : '更新索引';
 }
@@ -444,7 +457,7 @@ function showNotice(text, retry = false) {
   }
 }
 
-async function renderCatalog() {
+async function renderCatalog(keepResults = false) {
   const site = state.site;
   const query = queryInput.value.trim();
   const list = $('#catalog');
@@ -484,11 +497,16 @@ async function renderCatalog() {
     showNotice('正在搜索词条…');
     return;
   }
-  if (result.warning) showNotice(result.warning, true);
+  if (result.refreshPending) showNotice('正在更新索引…');
+  else if (result.warning) showNotice(result.warning, true);
   const items = result.results;
   $('#result-count').textContent = items.length ? `显示 ${items.length} 条` : '';
+  if (keepResults) return;
+  if (previewHover && list.contains(previewHover.target)) stopPreview();
   list.replaceChildren(...items.map(item => resultCard(item, site)));
-  if (!items.length && result.status.count) list.append(empty('暂无匹配词条', '试试另一种语言或更短的关键词。'));
+  if (!items.length && result.status.count && !result.refreshPending) {
+    list.append(empty('暂无匹配词条', '试试另一种语言或更短的关键词。'));
+  }
 }
 
 async function renderHistory() {
@@ -607,21 +625,54 @@ function queueSearch(delay = 180) {
   if (queryInput.value.trim()) searchTimer = setTimeout(() => void search(id), delay);
 }
 
+function searchContext(site) {
+  return { site, header: state.source?.site === site ? state.source.header : undefined };
+}
+
+async function warmSearch() {
+  const { site, source } = state;
+  const status = state.status[site];
+  if (!source || warmingIndexes.has(site) || (status?.languages?.length === LANGS.length && !status.stale)) return;
+  warmingIndexes.add(site);
+  try {
+    const response = await call('search', { ...searchContext(site), waitForUpdate: true });
+    state.status[site] = response.status;
+    renderStatus();
+  } catch {
+    // A failed warm-up can be retried by the actual search.
+  } finally {
+    warmingIndexes.delete(site);
+  }
+}
+
 async function search(id) {
   const { site } = state;
   const query = queryInput.value.trim();
   if (!query) return;
+  const request = { ...searchContext(site), query };
+  const publish = response => {
+    const previous = state.searches[site];
+    const keepResults = previous?.query === query && !!previous.results.length &&
+      JSON.stringify(previous.results) === JSON.stringify(response.results);
+    state.status[site] = response.status;
+    state.searches[site] = { ...response, query };
+    renderStatus();
+    void renderCatalog(keepResults);
+  };
   let response;
   try {
-    response = await call('search', { site, query, header: state.source?.site === site ? state.source.header : undefined });
-    state.status[site] = response.status;
-    renderStatus();
+    response = await call('search', request);
+    if (id !== searchToken) return;
+    if (response.refreshPending) {
+      publish(response);
+      response = await call('search', { ...request, waitForUpdate: true });
+    }
   } catch {
-    response = { warning: '搜索失败，请重试', results: [], status: { count: 0 } };
+    response = response
+      ? { ...response, refreshPending: false, warning: '索引更新失败，正在使用缓存' }
+      : { warning: '搜索失败，请重试', results: [], status: state.status[site] || { count: 0 } };
   }
-  if (id !== searchToken) return;
-  state.searches[site] = { ...response, query };
-  void renderCatalog();
+  if (id === searchToken) publish(response);
 }
 
 async function refresh() {
@@ -658,21 +709,27 @@ async function syncPage(follow = false) {
   state.source = { site, url: context.url, header: context.header };
   state.page = page;
   state.current = null;
+  state.currentPending = !!page;
   if (site && follow && state.settings.followSite && site !== state.site) selectSite(site);
   renderCurrent();
   if (!page) return;
 
-  await new Promise(resolve => requestIdleCallback(resolve, { timeout: 650 }));
-  if (id !== contextToken) return;
   try {
-    const { entry } = await call('current', context);
+    const { entry, missingNames } = await call('current', { ...context, cachedOnly: true });
     if (id !== contextToken) return;
-    if (entry) state.current = entry;
-    else state.page = null;
+    state.current = entry;
+    state.currentPending = !!missingNames;
+    if (!entry) state.page = null;
+    renderCurrent();
+    if (!missingNames) return;
+    const completed = await call('current', context);
+    if (id !== contextToken) return;
+    if (completed.entry) state.current = completed.entry;
   } catch {
     if (id !== contextToken) return;
-    state.page = null;
+    if (!state.current) state.page = null;
   }
+  state.currentPending = false;
   renderCurrent();
 }
 
@@ -738,6 +795,7 @@ historyDialog.addEventListener('close', async () => {
     notify('清空失败，请再试一次');
   }
 });
+queryInput.addEventListener('focus', () => void warmSearch());
 queryInput.addEventListener('input', () => queueSearch());
 $('.searchbox').addEventListener('submit', event => {
   event.preventDefault();

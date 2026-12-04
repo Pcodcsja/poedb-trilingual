@@ -25,7 +25,7 @@
 
   function pageContext() {
     const header = [...document.scripts].find(script => /\/js\/poedb_header(?:\.[\w-]+)?\.js(?:[?#]|$)/i.test(script.src))?.src;
-    return { url: location.href, title: document.title, header };
+    return { url: location.href, title: currentTitle(), header };
   }
 
   async function call(type, fields) {
@@ -75,15 +75,26 @@
     } catch {
       // With storage disabled, the page itself determines the default.
     }
-    if (savedState === '1' || (savedState === null && isItemDetailPage())) {
+    if (savedState === '1' || (savedState === null && primaryItemCard())) {
       setSidebarOpen(true, false);
     }
   }
 
-  function isItemDetailPage() {
+  function primaryItemCard() {
     const main = document.querySelector('.page-content[role="main"], main, [role="main"]');
-    const primaryTab = main?.querySelector('.tab-content > .tab-pane:first-child');
-    return !!primaryTab?.querySelector('.newItemPopup:not([class*="monster" i]):has(> .itemHeader .itemName)');
+    const card = '.newItemPopup:not([class*="monster" i]):has(> .itemHeader .itemName)';
+    const tab = main?.querySelector('.tab-content > .tab-pane:first-child');
+    const tabCard = tab?.querySelector(card);
+    if (tabCard) return tabCard;
+    const standalone = main?.querySelector(':scope > [data-tabname] + h3 + .my-2, :scope > [data-tabname] + .py-2');
+    return standalone?.querySelector(':scope > .d-flex > ' + card);
+  }
+
+  function currentTitle() {
+    const card = primaryItemCard();
+    const deferred = card?.closest('.tab-pane#Deferred');
+    const localized = deferred?.parentElement.querySelector(':scope > .tab-pane > [data-tabname] + h3')?.textContent.trim();
+    return localized || card?.querySelector(':scope > .itemHeader .itemName')?.textContent.trim() || document.title;
   }
 
   function keepSkillOpenOnHover(element) {
@@ -129,7 +140,8 @@
       const module = await bilingualEntryModule;
       const card = detail ? module.primaryEntryCard(root) : module.previewEntryCard(root);
       if (!card || !stillVisible()) return;
-      const page = await call('bilingual-entry', { target, hoverUrl });
+      const history = detail ? module.historicalEntryCards(card) : null;
+      const page = await call('bilingual-entry', { target, hoverUrl, includeHistory: !!history?.size });
       if (!page.text || !card.isConnected || !stillVisible()) return;
       let english = module.parseEnglishEntry(page.text);
       if (!english && hoverUrl) {
@@ -137,7 +149,15 @@
         if (!fallback.text || !card.isConnected || !stillVisible()) return;
         english = module.parseEnglishEntry(fallback.text);
       }
-      if (english) module.addEnglishEntryLines(card, english);
+      if (!english) return;
+      module.addEnglishEntryLines(card, english);
+      if (history?.size) {
+        const translated = module.historicalEntryCards(english);
+        for (const [version, historical] of history) {
+          const counterpart = translated.get(version);
+          if (historical?.isConnected && counterpart) module.addEnglishEntryLines(historical, counterpart);
+        }
+      }
     } catch {
       // Native page and preview content are already visible.
     }
@@ -247,7 +267,7 @@
       void appendEntryEnglish(popup, message.target, message.hoverUrl);
     };
     const observer = new MutationObserver(check);
-    const timeout = setTimeout(closeSkillPreview, 4_500);
+    const timeout = setTimeout(closeSkillPreview, 1_800);
     nativePreview = { anchor, finish, popup, target: message.target, hoverUrl: message.hoverUrl };
     applyPreviewFont();
     observer.observe(popup, { childList: true, subtree: true });
@@ -338,7 +358,7 @@
     if (!settings.recordHistory || !/^\/(cn|tw|us)\/.+/.test(location.pathname)) return;
     entryIdle = requestIdleCallback(() => {
       entryIdle = null;
-      void call('page-entry', { title: document.title }).catch(console.warn);
+      void call('page-entry', { title: currentTitle() }).catch(console.warn);
     }, { timeout: 1_200 });
   }
 
