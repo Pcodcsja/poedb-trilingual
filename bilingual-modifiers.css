@@ -1,0 +1,40 @@
+#ModifiersCalc #canvas .poedb-mod-en {
+  display: block;
+  color: #bccbd8;
+  font-size: calc(.84em * var(--poedb-mod-scale, 1));
+  line-height: 1.4;
+  margin: .06em 0 .18em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+#ModifiersCalc #canvas .poedb-mod-en-tag {
+  display: inline-block;
+  padding: 0 .32em;
+  border-radius: .2em;
+  background: #344250;
+  color: #e0e8ef;
+  font: 600 .76em/1.35 system-ui, sans-serif;
+  vertical-align: .1em;
+}
+
+.newItemPopup .poedb-entry-en {
+  display: block;
+  color: #bccbd8;
+  font-size: calc(.82em * var(--poedb-entry-scale, 1));
+  line-height: 1.32;
+  margin: .08em 0 .22em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-variant: normal;
+}
+
+.poedb-native-skill-tooltip .newItemPopup .poedb-entry-en {
+  font-size: .82em;
+}
+
+@media (min-width: 960px) {
+  .poedb-preview-beside .tippy-content {
+    max-width: calc(100vw - var(--poedb-sidebar-width) - 40px);
+  }
+}

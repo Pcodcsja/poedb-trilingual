@@ -1,5 +1,5 @@
 (() => {
-  const defaultSettings = { fontSize: 15, recordHistory: true };
+  const defaultSettings = { fontSize: 15, recordHistory: true, bilingualModifiers: false };
   let settings = { ...defaultSettings };
   let currentPath;
   let entryIdle;
@@ -11,6 +11,8 @@
   let skillPointerInside = false;
   let activeSkillHover = null;
   let nativePreview;
+  let bilingualEntryModule;
+  let bilingualRevision = 0;
   const sidebarKey = 'poedb-language-companion:panel-open';
   const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
 
@@ -113,7 +115,47 @@
     const scale = Number.isFinite(size) && size >= 14 && size <= 22 ? size / defaultSettings.fontSize : 1;
     skillCard.style.setProperty('--poedb-preview-scale', scale);
     nativePreview?.popup.style.setProperty('--poedb-preview-scale', scale);
+    if (settings.bilingualModifiers) document.documentElement.style.setProperty('--poedb-entry-scale', scale);
     positionSkillPreview();
+  }
+
+  async function appendEntryEnglish(root, target, hoverUrl, detail = false) {
+    if (!settings.bilingualModifiers || !/^https:\/\/poe2?db\.tw\/(?:cn|tw)\/[^/]/u.test(target)) return;
+    const revision = bilingualRevision;
+    const stillVisible = () => revision === bilingualRevision &&
+      (detail ? location.pathname === new URL(target).pathname : nativePreview?.popup === root);
+    try {
+      bilingualEntryModule ??= import(chrome.runtime.getURL('bilingual-entry.mjs'));
+      const module = await bilingualEntryModule;
+      const card = detail ? module.primaryEntryCard(root) : module.previewEntryCard(root);
+      if (!card || !stillVisible()) return;
+      const page = await call('bilingual-entry', { target, hoverUrl });
+      if (!page.text || !card.isConnected || !stillVisible()) return;
+      let english = module.parseEnglishEntry(page.text);
+      if (!english && hoverUrl) {
+        const fallback = await call('bilingual-entry', { target });
+        if (!fallback.text || !card.isConnected || !stillVisible()) return;
+        english = module.parseEnglishEntry(fallback.text);
+      }
+      if (english) module.addEnglishEntryLines(card, english);
+    } catch {
+      // Native page and preview content are already visible.
+    }
+  }
+
+  function refreshBilingualEntries() {
+    bilingualRevision += 1;
+    if (settings.bilingualModifiers) {
+      applyPreviewFont();
+      void appendEntryEnglish(document, location.href, null, true);
+      if (nativePreview) {
+        const { popup, target, hoverUrl } = nativePreview;
+        void appendEntryEnglish(popup, target, hoverUrl);
+      }
+    } else {
+      document.documentElement.style.removeProperty('--poedb-entry-scale');
+      for (const line of document.querySelectorAll('.poedb-entry-en')) line.remove();
+    }
   }
 
   function closeSkillPreview() {
@@ -200,11 +242,13 @@
       response({ shown });
     };
     const check = () => {
-      if (popup.querySelector('.tippy-content .newItemPopup .itemName')) finish(true);
+      if (!popup.querySelector('.tippy-content .newItemPopup .itemName')) return;
+      finish(true);
+      void appendEntryEnglish(popup, message.target, message.hoverUrl);
     };
     const observer = new MutationObserver(check);
     const timeout = setTimeout(closeSkillPreview, 4_500);
-    nativePreview = { anchor, finish, popup };
+    nativePreview = { anchor, finish, popup, target: message.target, hoverUrl: message.hoverUrl };
     applyPreviewFont();
     observer.observe(popup, { childList: true, subtree: true });
     check();
@@ -305,6 +349,7 @@
     activeSkillHover = null;
     closeSkillPreview();
     scheduleVisit();
+    refreshBilingualEntries();
   }
 
   chrome.runtime.onMessage.addListener((message, sender, response) => {
@@ -326,6 +371,7 @@
     settings = { ...defaultSettings, ...changes.settings.newValue };
     if (before.fontSize !== settings.fontSize) applyPreviewFont();
     if (before.recordHistory !== settings.recordHistory) scheduleVisit();
+    if (before.bilingualModifiers !== settings.bilingualModifiers) refreshBilingualEntries();
   });
   window.addEventListener('popstate', pageChanged);
   window.addEventListener('resize', positionSkillPreview);

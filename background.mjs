@@ -1,5 +1,5 @@
 import { LANGS, SITES, DEFAULTS, FONT_SIZES, parseEntryUrl, siteFromUrl, entryUrl, headerUrl, catalogFiles,
-  buildCatalog, findEntry, findEntryInRows, searchCatalog, titleName, mergeHistory, favoriteStorageKey, updateFavorites } from './core.mjs';
+  buildCatalog, findEntry, findEntryInRows, searchCatalog, titleName, mergeHistory, favoriteStorageKey, updateFavorites, entryKey } from './core.mjs';
 import { nativeHoverUrl } from './skill-preview.mjs';
 
 const MAX_AGE = 3 * 24 * 60 * 60 * 1000;
@@ -255,6 +255,25 @@ async function resolveEntry(page, message, recordVisit) {
 }
 
 async function handle(message, sender) {
+  if (message.type === 'bilingual-entry') {
+    const source = parseEntryUrl(message.target);
+    if (sender.frameId !== 0 || !siteFromUrl(sender.url) || !source || source.lang === 'us') return {};
+    const target = entryUrl(source.site, 'us', source.path);
+    const direct = nativeHoverUrl(message.hoverUrl, message.target);
+    if (direct) {
+      const hover = new URL(direct);
+      // The site's query URL identifies the same variant across languages.
+      if (hover.host === SITES[source.site].host) {
+        hover.pathname = '/us/hover';
+        const page = await previewResponse(hover.href, popupEnd).catch(() => null);
+        if (page && nativeHoverUrl(page.url, target)) return { text: page.text };
+      }
+    }
+    const page = await previewResponse(target, popupEnd);
+    const result = parseEntryUrl(page.url);
+    return result?.site === source.site && result.lang === 'us' &&
+      entryKey(result.path) === entryKey(source.path) ? { text: page.text } : {};
+  }
   if (message.type === 'page-entry') {
     const page = parseEntryUrl(sender.url);
     if (page && sender.frameId === 0) await resolveEntry(page, { title: message.title }, true);
@@ -308,7 +327,7 @@ async function handle(message, sender) {
     const markup = typeof message.markup === 'string' && message.markup.length <= 150_000 ? message.markup : '';
     if (!hoverUrl && !markup) return {};
     return chrome.tabs.sendMessage(sender.tab.id, {
-      type: 'db-show-native-skill', hoverUrl, markup, id: message.id, anchor: message.anchor,
+      type: 'db-show-native-skill', target, hoverUrl, markup, id: message.id, anchor: message.anchor,
     }, { frameId: 0 });
   }
   if (message.type === 'preview-entry' || message.type === 'preview-hover-fragment') {

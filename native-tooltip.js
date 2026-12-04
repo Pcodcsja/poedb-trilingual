@@ -16,7 +16,8 @@
     }
   }
 
-  function raiseTooltip(popup) {
+  function raiseTooltip(tooltip) {
+    const popup = tooltip.popper;
     popup.popover = 'manual';
     popup.showPopover();
     // PoEDB normally appends keyword tips to the body, below a top-layer preview.
@@ -28,7 +29,10 @@
       }
     };
     keepKeywordsInLayer();
-    const observer = new MutationObserver(keepKeywordsInLayer);
+    const observer = new MutationObserver(() => {
+      keepKeywordsInLayer();
+      tooltip.popperInstance?.update();
+    });
     observer.observe(popup, { childList: true, subtree: true });
     return observer;
   }
@@ -54,6 +58,7 @@
       if (!tooltip) return;
       instances.set(anchor, tooltip);
       const placement = beside ? 'left-start' : 'bottom';
+      const boundary = beside ? document.body : 'clippingParents';
       let keywordObserver;
       const options = {
         trigger: 'manual',
@@ -63,8 +68,8 @@
         popperOptions: {
           strategy: 'fixed',
           modifiers: [
-            { name: 'preventOverflow', options: { altAxis: true, padding: 12 } },
-            { name: 'flip', options: { fallbackPlacements: beside ? ['left', 'top', 'bottom'] : ['top', 'right', 'left'] } },
+            { name: 'preventOverflow', options: { altAxis: true, boundary, padding: 12, tether: !beside } },
+            { name: 'flip', options: { boundary, fallbackPlacements: beside ? ['left', 'top', 'bottom'] : ['top', 'right', 'left'] } },
           ],
         },
       };
@@ -78,9 +83,10 @@
       }
       tooltip.setProps(options);
       tooltip.popper.classList.add('poedb-native-skill-tooltip');
+      tooltip.popper.classList.toggle('poedb-preview-beside', beside);
       tooltip.popper.dataset.poedbNativeFor = anchor.id;
       tooltip.show();
-      keywordObserver = raiseTooltip(tooltip.popper);
+      keywordObserver = raiseTooltip(tooltip);
       anchor.dataset.poedbNativeReady = 'true';
     } catch {
       instances.get(anchor)?.destroy();
