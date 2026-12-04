@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "PoEDB 三语索引",
+  "version": "1.9.3",
+  "description": "在 PoEDB 和 PoE2DB 搜索、对照及复制简中、繁中、英文词条。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "clipboardWrite"],
+  "host_permissions": [
+    "https://poedb.tw/*",
+    "https://poe2db.tw/*",
+    "https://cdn.poedb.tw/*",
+    "https://cdn.poe2db.tw/*"
+  ],
+  "background": { "service_worker": "background.mjs", "type": "module" },
+  "action": { "default_title": "展开或收起网页内三语索引" },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://poedb.tw/*", "https://poe2db.tw/*"],
+      "js": ["content.js"],
+      "css": ["page-layout.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://poedb.tw/*", "https://poe2db.tw/*"],
+      "js": ["native-tooltip.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["page-panel.css", "skill-preview.css", "sidepanel.html"],
+      "matches": ["https://poedb.tw/*", "https://poe2db.tw/*"]
+    }
+  ]
+}

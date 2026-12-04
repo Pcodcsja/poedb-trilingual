@@ -1,0 +1,44 @@
+:root {
+  --poedb-sidebar-width: clamp(312px, 28vw, 380px);
+}
+
+#poedb-in-page-sidebar::backdrop,
+.poedb-native-skill-tooltip::backdrop {
+  background: transparent;
+  pointer-events: none;
+}
+
+@media (min-width: 880px) {
+  :root[data-poedb-sidebar-open] > body {
+    width: auto;
+    margin-inline-end: var(--poedb-sidebar-width);
+  }
+}
+.poedb-native-skill-anchor {
+  position: fixed;
+  width: 1px;
+  height: 18px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.poedb-native-skill-tooltip[popover] {
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+}
+
+.poedb-native-skill-tooltip .tippy-content {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.poedb-native-skill-tooltip .tippy-content > * {
+  zoom: var(--poedb-preview-scale, 1);
+}

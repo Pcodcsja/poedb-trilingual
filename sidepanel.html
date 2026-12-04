@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PoEDB 三语索引</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <script type="module" src="sidepanel.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <img class="brand-icon" src="icons/48.png" alt="" width="36" height="36">
+    <h1>PoEDB <span>三语索引</span></h1>
+    <button class="icon-button" id="settings-button" type="button" aria-label="设置" aria-pressed="false" title="设置" data-icon="settings"></button>
+    <button class="icon-button" id="close-panel" type="button" aria-label="收起三语索引" title="收起三语索引" data-icon="close"></button>
+  </header>
+
+  <div class="navigation">
+    <div class="game-switch" role="group" aria-label="游戏版本">
+      <button type="button" data-site="poe1" aria-pressed="false">PoE 1</button>
+      <button type="button" data-site="poe2" aria-pressed="true">PoE 2</button>
+    </div>
+    <nav class="views" aria-label="视图">
+      <button type="button" data-view="search" aria-current="page"><span data-icon="search"></span>词条搜索</button>
+      <button type="button" data-view="history"><span data-icon="history"></span>记录与收藏</button>
+    </nav>
+  </div>
+
+  <main>
+    <section id="search-view" aria-label="词条搜索">
+      <form class="searchbox" role="search" autocomplete="off">
+        <div class="search-field">
+          <span data-icon="search"></span>
+          <input type="search" id="query" aria-label="搜索简中、繁中或英文名称" placeholder="输入词条名称" maxlength="160">
+          <button type="button" class="icon-button clear-query" id="clear-query" aria-label="清除搜索" title="清除搜索" data-icon="close" hidden></button>
+          <kbd id="search-shortcut" aria-hidden="true">/</kbd>
+        </div>
+        <button type="submit" class="search-submit">搜索</button>
+      </form>
+
+      <section id="current-section" class="current-section" hidden>
+        <div class="section-heading">
+          <h2>当前词条</h2>
+          <div class="section-actions">
+            <span class="small-text" id="current-source"></span>
+            <span id="current-favorite"></span>
+          </div>
+        </div>
+        <div class="comparison" id="comparison" aria-live="polite"></div>
+      </section>
+
+      <section class="catalog-section" aria-labelledby="catalog-heading">
+        <div class="section-heading">
+          <h2 id="catalog-heading">最近打开</h2>
+          <span class="small-text" id="result-count"></span>
+        </div>
+        <div id="catalog-message" class="message" role="status" hidden></div>
+        <div id="catalog" class="entries"></div>
+      </section>
+
+      <section id="favorite-preview" class="favorites-section" aria-labelledby="favorite-preview-heading" hidden>
+        <div class="section-heading">
+          <h2 id="favorite-preview-heading" tabindex="-1">收藏</h2>
+        </div>
+        <div id="favorite-preview-list" class="entries"></div>
+      </section>
+    </section>
+
+    <section id="history-view" aria-label="记录与收藏" hidden>
+      <section aria-labelledby="recent-heading">
+        <div class="section-heading">
+          <h2 id="recent-heading">最近访问</h2>
+          <button type="button" class="text-button danger" id="clear-history">清空记录</button>
+        </div>
+        <div class="history-tools">
+          <div class="filter-switch" role="group" aria-label="记录类型">
+            <button type="button" data-kind="visits" aria-pressed="true">访问记录</button>
+            <button type="button" data-kind="recent" aria-pressed="false">搜索打开</button>
+          </div>
+        </div>
+        <div id="history" class="entries"></div>
+        <button type="button" class="text-button" id="history-more" aria-expanded="false" aria-controls="history" hidden></button>
+      </section>
+      <section class="favorites-section" aria-labelledby="favorites-heading">
+        <div class="section-heading">
+          <h2 id="favorites-heading" tabindex="-1">收藏</h2>
+        </div>
+        <div id="favorites" class="entries"></div>
+      </section>
+    </section>
+
+    <section id="settings-view" aria-labelledby="settings-heading" hidden>
+      <h2 class="settings-heading" id="settings-heading">设置</h2>
+      <div class="settings-list">
+        <label class="setting" for="font-size">
+          <span><strong>插件字号</strong><small>同步调整侧栏和词条预览</small></span>
+          <select id="font-size"></select>
+        </label>
+        <label class="setting">
+          <span><strong>跟随当前数据库</strong><small>在编年史页面间切换时自动选择 PoE 版本</small></span>
+          <input type="checkbox" role="switch" data-setting="followSite">
+        </label>
+        <label class="setting">
+          <span><strong>记录访问与搜索打开</strong><small>记录保存在此浏览器，可在历史中清除</small></span>
+          <input type="checkbox" role="switch" data-setting="recordHistory">
+        </label>
+      </div>
+      <section class="league-setting">
+        <label for="league">国际服联盟 <span id="league-game"></span></label>
+        <form id="league-form">
+          <input id="league" type="text" placeholder="输入联盟的英文名称" maxlength="80" autocomplete="off">
+          <button class="text-button bordered" type="submit">保存</button>
+        </form>
+        <p>填写后，词条的国际服入口会带上英文名称。</p>
+      </section>
+      <section class="data-setting">
+        <div>
+          <h3>词条索引</h3>
+          <p id="index-detail"></p>
+        </div>
+        <button class="text-button bordered" type="button" id="refresh">更新索引</button>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span class="data-status" id="data-status" aria-live="polite">索引未加载</span>
+    <a id="database-link" href="https://poe2db.tw/cn/" target="_blank" rel="noopener noreferrer"><span>PoE2DB</span><span data-icon="external"></span></a>
+  </footer>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <dialog id="confirm-history" aria-labelledby="confirm-message">
+    <p id="confirm-message"></p>
+    <form method="dialog" class="dialog-actions">
+      <button class="text-button" value="cancel" autofocus>取消</button>
+      <button class="text-button danger" value="clear">清空</button>
+    </form>
+  </dialog>
+</body>
+</html>

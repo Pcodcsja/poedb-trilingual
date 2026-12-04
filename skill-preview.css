@@ -1,0 +1,64 @@
+.skill-preview {
+  box-sizing: border-box;
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  border: 1px solid #40504c;
+  border-radius: 9px;
+  background: #161918;
+  box-shadow: 0 12px 40px #000b;
+  color: #e7eee9;
+  font: calc(14px * var(--poedb-preview-scale, 1))/1.5 "Microsoft YaHei UI", "PingFang TC", system-ui, sans-serif;
+}
+
+.skill-preview-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 11px 10px 15px;
+  border-bottom: 1px solid #35453e;
+  background: #202923;
+}
+
+.skill-preview-title { flex: 1; min-width: 0; }
+.skill-preview-title h2 { margin: 0; font-size: 1.429em; line-height: 1.35; color: #b0ecd4; overflow-wrap: anywhere; }
+.skill-preview-title p { margin: 3px 0 0; color: #b1cdbd; }
+.skill-preview-icon { width: 58px; height: 58px; flex: none; object-fit: contain; }
+.skill-preview-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 1px solid #52655a;
+  border-radius: 5px;
+  padding: 0;
+  background: #202923;
+  color: #d4e7db;
+  cursor: pointer;
+}
+.skill-preview-close:hover { background: #35483e; }
+.skill-preview-close:focus-visible, .skill-preview a:focus-visible { outline: 2px solid #b0ecd4; outline-offset: 2px; }
+
+.skill-preview-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #5e776d #161918;
+  padding: 10px 15px;
+}
+.skill-preview-group + .skill-preview-group { margin-top: 10px; padding-top: 8px; border-top: 1px solid #34413c; }
+.skill-preview-group h3 { margin: 0 0 4px; color: #a7dfcc; font-size: 1em; line-height: 1.4; }
+.skill-preview-line { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.skill-preview-line.stat { color: #dbe9e2; }
+.skill-preview-line.description { color: #edcd9f; margin: 7px 0 5px; }
+.skill-preview-line.effect { color: #c1c4ff; }
+.skill-preview-line.quality { margin-top: 7px; font-weight: 650; color: #ccded5; }
+.skill-preview-line.note { margin-block: 4px; color: #aebdb5; font-size: 0.929em; }
+.skill-preview-status { margin: 1px 0; color: #d0dbd5; }
+.skill-preview-footer { padding: 7px 15px; border-top: 1px solid #35453e; background: #202923; }
+.skill-preview-footer a { color: #b3dec9; text-underline-offset: 3px; }
+.skill-preview-footer a:hover { color: #edfff5; }
