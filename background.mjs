@@ -1,5 +1,6 @@
 import { LANGS, SITES, DEFAULTS, FONT_SIZES, parseEntryUrl, siteFromUrl, entryUrl, headerUrl, catalogFiles,
-  buildCatalog, findEntry, findEntryInRows, searchCatalog, titleName, mergeHistory, favoriteStorageKey, updateFavorites, entryKey } from './core.mjs';
+  buildCatalog, findEntry, findEntryInRows, titleName, mergeHistory, favoriteStorageKey, updateFavorites, entryKey } from './core.mjs';
+import { fuzzySearchCatalog } from './fuzzy-search.mjs';
 import { nativeHoverUrl } from './skill-preview.mjs';
 
 const MAX_AGE = 3 * 24 * 60 * 60 * 1000;
@@ -17,7 +18,7 @@ const titleEnd = /<\/title\s*>/i;
 const han = /\p{Script=Han}/u;
 let writeQueue = Promise.resolve();
 
-async function request(url, type, refresh = false, stopAt = null, timeout = 45_000, priority = 'auto') {
+async function request(url, type, refresh = false, stopAt = null, timeout = 45_000, priority = 'auto', maxChars = 256_000) {
   const response = await fetch(url, {
     credentials: 'omit',
     cache: refresh ? 'reload' : 'default',
@@ -31,7 +32,7 @@ async function request(url, type, refresh = false, stopAt = null, timeout = 45_0
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = '';
   try {
-    while (text.length < 256_000) {
+    while (text.length < maxChars) {
       const chunk = await reader.read();
       if (chunk.done) break;
       text += chunk.value;
@@ -72,12 +73,12 @@ function catalogIndex(data) {
   return data.index;
 }
 
-function previewResponse(url, stopAt = null, includeHistory = false) {
-  const cacheKey = includeHistory ? 'history:' + url : url;
+function previewResponse(url, stopAt = null, includeVariants = false) {
+  const cacheKey = includeVariants ? 'variants:' + url : url;
   const cached = previewResponses.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.request;
   if (previewResponses.size >= 48) previewResponses.delete(previewResponses.keys().next().value);
-  const pending = request(url, 'text', false, stopAt, 8_000);
+  const pending = request(url, 'text', false, stopAt, 8_000, 'auto', 1_048_576);
   previewResponses.set(cacheKey, { request: pending, expires: Date.now() + 20 * 60_000 });
   void pending.catch(() => {
     if (previewResponses.get(cacheKey)?.request === pending) previewResponses.delete(cacheKey);
@@ -240,7 +241,7 @@ function writeStorage(update) {
 
 async function settings() {
   const { settings: saved } = await chrome.storage.local.get('settings');
-  const { showCard, cardExpanded, itemFontSize, ...current } = saved || {};
+  const { showCard, cardExpanded, itemFontSize, bilingualModifiers, bilingualAffinities, ...current } = saved || {};
   return { ...DEFAULTS, ...current };
 }
 
@@ -299,11 +300,13 @@ async function handle(message, sender) {
       if (hover.host === SITES[source.site].host) {
         hover.pathname = '/us/hover';
         const page = await previewResponse(hover.href, popupEnd).catch(() => null);
-        if (page && nativeHoverUrl(page.url, target)) return { text: page.text };
+        if (page && nativeHoverUrl(page.url, target)) {
+          return { text: page.text, deferred: hover.searchParams.get('t') === 'deferred' };
+        }
       }
     }
-    const includeHistory = message.includeHistory === true;
-    const page = await previewResponse(target, includeHistory ? bodyEnd : popupEnd, includeHistory);
+    const includeVariants = message.includeVariants === true;
+    const page = await previewResponse(target, includeVariants ? bodyEnd : popupEnd, includeVariants);
     const result = parseEntryUrl(page.url);
     return result?.site === source.site && result.lang === 'us' &&
       entryKey(result.path) === entryKey(source.path) ? { text: page.text } : {};
@@ -385,7 +388,7 @@ async function handle(message, sender) {
       useCached: !force && !message.waitForUpdate,
     });
     const query = typeof message.query === 'string' ? message.query.slice(0, 160) : '';
-    const results = data && query ? searchCatalog(catalogIndex(data), query) : [];
+    const results = data && query ? fuzzySearchCatalog(catalogIndex(data), query) : [];
     return { status: status(data), warning, results, refreshPending };
   }
   if (message.type === 'set-favorite') {

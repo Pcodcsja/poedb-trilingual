@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PoEDB 三语索引",
-  "version": "1.11.3",
+  "version": "1.13.1",
   "description": "在 PoEDB 和 PoE2DB 搜索、对照及复制简中、繁中、英文词条。",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "clipboardWrite"],
@@ -35,7 +35,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["page-panel.css", "skill-preview.css", "sidepanel.html", "modifier-index.mjs", "bilingual-entry.mjs"],
+      "resources": ["page-panel.css", "skill-preview.css", "sidepanel.html", "modifier-index.mjs", "modifier-markup.mjs", "bilingual-entry.mjs"],
       "matches": ["https://poedb.tw/*", "https://poe2db.tw/*"]
     }
   ]

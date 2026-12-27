@@ -80,6 +80,17 @@ test('stale cached search responds while an index refresh is still waiting for t
   }
 });
 
+test('sidebar search uses offline fuzzy matching for cached names', async t => {
+  const dates = Object.fromEntries(Object.keys(rows).map(lang => [lang, Date.now()]));
+  const send = await startBackground(t, { rows, dates, header: header('old'), count: 1 }, async () => {
+    assert.fail('cached search should not request the network');
+  });
+  for (const query of ['伙球', 'huoqiu', 'fierball']) {
+    const result = await send({ type: 'search', query, site: 'poe2', header: header('old') });
+    assert.equal(result.results[0].path, 'Fireball');
+  }
+});
+
 test('automatic refresh reuses identical versioned files and explicit refresh reloads them', async t => {
   const dates = Object.fromEntries(Object.keys(rows).map(lang => [lang, 1]));
   const files = Object.fromEntries(Object.keys(rows).map(lang => [lang, file(lang)]));
@@ -187,6 +198,25 @@ test('historical cards can request content beyond a cached primary item preview'
   const preview = await send({ type: 'preview-entry', site: 'poe2', lang: 'us', path: 'Blueflame_Bracers' });
   assert.doesNotMatch(preview.text, /Version 0\.5\.5/u);
   const target = 'https://poe2db.tw/tw/Blueflame_Bracers';
-  const history = await send({ type: 'bilingual-entry', target, includeHistory: true }, { url: target, frameId: 0 });
+  const history = await send({ type: 'bilingual-entry', target, includeVariants: true }, { url: target, frameId: 0 });
   assert.match(history.text, /Version 0\.5\.5/u);
+});
+
+test('keeps reading long item pages until the native card is available', async t => {
+  let chunksRead = 0;
+  const send = await startBackground(t, null, async url => {
+    const filler = 'x'.repeat(65_536);
+    const chunks = [filler, filler, filler, filler, '<div class="itemboximage">Vaal Orb</div>', filler, filler];
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (!chunks.length) return controller.close();
+        chunksRead += 1;
+        controller.enqueue(new TextEncoder().encode(chunks.shift()));
+      }
+    });
+    return textResponse(url, stream);
+  });
+  const result = await send({ type: 'preview-entry', site: 'poe1', lang: 'us', path: 'Vaal_Orb' });
+  assert.ok(result.text.includes('Vaal Orb'), 'Preview should include the card after the large table');
+  assert.ok(chunksRead < 7);
 });

@@ -1,5 +1,5 @@
 (() => {
-  const defaultSettings = { fontSize: 15, recordHistory: true, bilingualModifiers: false };
+  const defaultSettings = { fontSize: 15, recordHistory: true, bilingual: true };
   let settings = { ...defaultSettings };
   let currentPath;
   let entryIdle;
@@ -12,6 +12,7 @@
   let activeSkillHover = null;
   let nativePreview;
   let bilingualEntryModule;
+  const originalTabLabels = new Map();
   let bilingualRevision = 0;
   const sidebarKey = 'poedb-language-companion:panel-open';
   const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
@@ -82,19 +83,29 @@
 
   function primaryItemCard() {
     const main = document.querySelector('.page-content[role="main"], main, [role="main"]');
+    if (!main) return null;
     const card = '.newItemPopup:not([class*="monster" i]):has(> .itemHeader .itemName)';
-    const tab = main?.querySelector('.tab-content > .tab-pane:first-child');
-    const tabCard = tab?.querySelector(card);
+    const tabs = main.querySelector('.tab-content');
+    const tabCard = tabs?.querySelector(':scope > .tab-pane:first-child')?.querySelector(card);
     if (tabCard) return tabCard;
-    const standalone = main?.querySelector(':scope > [data-tabname] + h3 + .my-2, :scope > [data-tabname] + .py-2');
-    return standalone?.querySelector(':scope > .d-flex > ' + card);
+    for (const scope of [main, ...(tabs?.querySelectorAll(':scope > .tab-pane') || [])]) {
+      const container = scope.querySelector(':scope > [data-tabname] + h3 + .my-2, :scope > [data-tabname] + .py-2');
+      const item = container?.querySelector(':scope > .d-flex > ' + card);
+      if (item) return item;
+    }
+    return main.querySelector(':scope > .d-flex > ' + card);
   }
 
   function currentTitle() {
     const card = primaryItemCard();
     const deferred = card?.closest('.tab-pane#Deferred');
     const localized = deferred?.parentElement.querySelector(':scope > .tab-pane > [data-tabname] + h3')?.textContent.trim();
-    return localized || card?.querySelector(':scope > .itemHeader .itemName')?.textContent.trim() || document.title;
+    if (localized) return localized;
+    const name = card?.querySelector(':scope > .itemHeader .itemName');
+    if (!name) return document.title;
+    const copy = name.cloneNode(true);
+    copy.querySelectorAll('.poedb-entry-en').forEach(line => line.remove());
+    return copy.textContent.trim() || document.title;
   }
 
   function keepSkillOpenOnHover(element) {
@@ -126,12 +137,17 @@
     const scale = Number.isFinite(size) && size >= 14 && size <= 22 ? size / defaultSettings.fontSize : 1;
     skillCard.style.setProperty('--poedb-preview-scale', scale);
     nativePreview?.popup.style.setProperty('--poedb-preview-scale', scale);
-    if (settings.bilingualModifiers) document.documentElement.style.setProperty('--poedb-entry-scale', scale);
+    if (settings.bilingual) {
+      document.documentElement.style.setProperty('--poedb-entry-scale', scale);
+    } else {
+      document.documentElement.style.removeProperty('--poedb-entry-scale');
+    }
     positionSkillPreview();
   }
 
   async function appendEntryEnglish(root, target, hoverUrl, detail = false) {
-    if (!settings.bilingualModifiers || !/^https:\/\/poe2?db\.tw\/(?:cn|tw)\/[^/]/u.test(target)) return;
+    if (!settings.bilingual || !/^https:\/\/poe2?db\.tw\/(?:cn|tw)\/[^/]/u.test(target)) return;
+    const affinities = detail ? root.querySelector('#AffinitiesMods') : null;
     const revision = bilingualRevision;
     const stillVisible = () => revision === bilingualRevision &&
       (detail ? location.pathname === new URL(target).pathname : nativePreview?.popup === root);
@@ -139,21 +155,44 @@
       bilingualEntryModule ??= import(chrome.runtime.getURL('bilingual-entry.mjs'));
       const module = await bilingualEntryModule;
       const card = detail ? module.primaryEntryCard(root) : module.previewEntryCard(root);
-      if (!card || !stillVisible()) return;
-      const history = detail ? module.historicalEntryCards(card) : null;
-      const page = await call('bilingual-entry', { target, hoverUrl, includeHistory: !!history?.size });
-      if (!page.text || !card.isConnected || !stillVisible()) return;
-      let english = module.parseEnglishEntry(page.text);
+      if ((!card && !affinities) || !stillVisible()) return;
+      const lang = new URL(target).pathname.split('/')[1];
+      const variants = detail ? module.entryVariantCards(card) : null;
+      if (variants) {
+        for (const [link, label] of module.localizedEntryTabLabels(variants, lang)) {
+          if (!originalTabLabels.has(link)) originalTabLabels.set(link, link.textContent);
+          link.textContent = label;
+        }
+      }
+      const includeVariants = !!affinities || !!variants && (variants.size > 1 || module.historicalEntryCards(card).size > 0);
+      let page = await call('bilingual-entry', { target, hoverUrl, includeVariants });
+      if (!page.text || !stillVisible()) return;
+      const markup = module.parseEntryMarkup(page.text);
+      const englishAffinities = affinities && markup.querySelector('#AffinitiesMods');
+      if (affinities?.isConnected && englishAffinities) module.addEnglishAffinityLines(affinities, englishAffinities);
+      if (!card?.isConnected) return;
+      let english = module.primaryEntryCard(markup) || module.previewEntryCard(markup);
       if (!english && hoverUrl) {
-        const fallback = await call('bilingual-entry', { target });
-        if (!fallback.text || !card.isConnected || !stillVisible()) return;
-        english = module.parseEnglishEntry(fallback.text);
+        page = await call('bilingual-entry', { target });
+        if (!page.text || !card.isConnected || !stillVisible()) return;
+        const fallback = module.parseEntryMarkup(page.text);
+        english = module.primaryEntryCard(fallback) || module.previewEntryCard(fallback);
       }
       if (!english) return;
-      module.addEnglishEntryLines(card, english);
-      if (history?.size) {
-        const translated = module.historicalEntryCards(english);
-        for (const [version, historical] of history) {
+      if (!variants) {
+        const localDeferred = !!card.closest('[data-poedb-deferred]') ||
+          (!!hoverUrl && new URL(hoverUrl).searchParams.get('t') === 'deferred');
+        const englishDeferred = page.deferred || !!english.closest('.tab-pane#Deferred');
+        module.addEnglishEntryLines(card, english, { allowRolledValues: localDeferred && englishDeferred });
+        return;
+      }
+      const englishVariants = module.entryVariantCards(english);
+      for (const [variant, localCard] of variants) {
+        const englishCard = englishVariants.get(variant);
+        if (!localCard.isConnected || !englishCard) continue;
+        module.addEnglishEntryLines(localCard, englishCard, { allowRolledValues: variant === 'tab:Deferred' });
+        const translated = module.historicalEntryCards(englishCard);
+        for (const [version, historical] of module.historicalEntryCards(localCard)) {
           const counterpart = translated.get(version);
           if (historical?.isConnected && counterpart) module.addEnglishEntryLines(historical, counterpart);
         }
@@ -165,16 +204,17 @@
 
   function refreshBilingualEntries() {
     bilingualRevision += 1;
-    if (settings.bilingualModifiers) {
-      applyPreviewFont();
-      void appendEntryEnglish(document, location.href, null, true);
-      if (nativePreview) {
-        const { popup, target, hoverUrl } = nativePreview;
-        void appendEntryEnglish(popup, target, hoverUrl);
-      }
-    } else {
-      document.documentElement.style.removeProperty('--poedb-entry-scale');
+    for (const [link, label] of originalTabLabels) link.textContent = label;
+    originalTabLabels.clear();
+    applyPreviewFont();
+    if (!settings.bilingual) {
       for (const line of document.querySelectorAll('.poedb-entry-en')) line.remove();
+      return;
+    }
+    void appendEntryEnglish(document, location.href, null, true);
+    if (nativePreview) {
+      const { popup, target, hoverUrl } = nativePreview;
+      void appendEntryEnglish(popup, target, hoverUrl);
     }
   }
 
@@ -391,7 +431,7 @@
     settings = { ...defaultSettings, ...changes.settings.newValue };
     if (before.fontSize !== settings.fontSize) applyPreviewFont();
     if (before.recordHistory !== settings.recordHistory) scheduleVisit();
-    if (before.bilingualModifiers !== settings.bilingualModifiers) refreshBilingualEntries();
+    if (before.bilingual !== settings.bilingual) refreshBilingualEntries();
   });
   window.addEventListener('popstate', pageChanged);
   window.addEventListener('resize', positionSkillPreview);

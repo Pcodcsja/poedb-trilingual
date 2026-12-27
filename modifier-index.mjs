@@ -29,6 +29,10 @@ export function modifierDisplayKey(text, tags) {
   return JSON.stringify([text, tags]);
 }
 
+export function modifierTierKey(text, tags, name, level) {
+  return JSON.stringify([text, tags, name, String(level)]);
+}
+
 function panelKey(pool, mod) {
   const generation = String(mod.ModGenerationTypeID);
   const column = generation === '1' || generation === '2' ? generation : '0';
@@ -50,14 +54,15 @@ function groups(data) {
   return byPanel;
 }
 
-function fingerprint(mod) {
-  // Localized lines can place the same stat ranges in a different order.
-  const numbers = mod.str.replace(/<[^>]*>/gu, '').match(/\d+(?:\.\d+)?/gu)?.sort() || [];
+function modifierIdentity(mod) {
   return JSON.stringify([
     mod.ModFamilyList, String(mod.ModGenerationTypeID), String(mod.Level), Number(mod.DropChance) || 0,
-    mod.fossil_no, mod.adds_no, mod.spawn_no, mod.TagsList, mod.WeightList, mod.BaseItemTypesID, mod.Tier,
-    numbers
+    mod.fossil_no, mod.adds_no, mod.spawn_no, mod.TagsList, mod.WeightList, mod.BaseItemTypesID, mod.Tier
   ]);
+}
+
+function statNumbers(mod) {
+  return mod.str.replace(/<[^>]*>/gu, ' ').match(/\d+(?:\.\d+)?/gu)?.sort() || [];
 }
 
 function sourceKeys(mod) {
@@ -77,12 +82,14 @@ export function indexModifiers(local, english, format) {
   const localGroups = groups(local);
   const englishGroups = groups(english);
   const cache = new Map();
-  return panel => {
-    if (cache.has(panel)) return cache.get(panel);
+  let preview;
+  function panel(panelId) {
+    if (cache.has(panelId)) return cache.get(panelId);
     const candidates = new Map();
     const sources = new Map();
-    for (const mod of englishGroups.get(panel) || []) {
-      const key = fingerprint(mod);
+    const fingerprint = (identity, numbers) => JSON.stringify([identity, numbers]);
+    for (const mod of englishGroups.get(panelId) || []) {
+      const key = fingerprint(modifierIdentity(mod), statNumbers(mod));
       if (!candidates.has(key)) candidates.set(key, []);
       candidates.get(key).push(mod);
       for (const source of sourceKeys(mod)) {
@@ -90,29 +97,62 @@ export function indexModifiers(local, english, format) {
         sources.get(source).push(mod);
       }
     }
-    const result = new Map();
-    for (const mod of localGroups.get(panel) || []) {
-      const matches = candidates.get(fingerprint(mod)) || [];
+    const summary = new Map();
+    const tiers = new Map();
+    for (const mod of localGroups.get(panelId) || []) {
+      const numbers = statNumbers(mod);
+      const identity = modifierIdentity(mod);
+      let matches = candidates.get(fingerprint(identity, numbers)) || [];
+      const one = numbers.indexOf('1');
+      // Some Chinese lines spell out one where the English line uses an article.
+      if (!matches.length && one >= 0) {
+        matches = candidates.get(fingerprint(identity, numbers.toSpliced(one, 1))) || [];
+      }
       const exact = sourceKeys(mod).map(key => sources.get(key)).find(list => list?.length === 1);
       const name = sourceName(mod);
       const sameName = name ? matches.filter(candidate => name === sourceName(candidate)) : [];
       const { text, tags } = format(mod.str, mod.mod_no || []);
       const key = modifierDisplayKey(text, tags);
       const alternatives = new Map();
+      const names = new Set();
       for (const candidate of exact || (sameName.length ? sameName : matches)) {
         const display = format(candidate.str, candidate.mod_no || []);
-        if (display.text) alternatives.set(modifierDisplayKey(display.text, display.tags), display);
+        if (display.text) {
+          alternatives.set(modifierDisplayKey(display.text, display.tags), display);
+          names.add(format(candidate.Name || '', []).text);
+        }
       }
       const match = alternatives.size === 1 ? alternatives.values().next().value : null;
-      const previous = result.get(key);
+      const previous = summary.get(key);
       const agrees = previous && match &&
         modifierDisplayKey(previous.text, previous.tags) === modifierDisplayKey(match.text, match.tags);
-      result.set(key, result.has(key) && !agrees ? null : match);
+      summary.set(key, summary.has(key) && !agrees ? null : match);
+      if (!match) continue;
+      const tierKey = modifierTierKey(text, tags, format(mod.Name || '', []).text, mod.Level);
+      const tier = { ...match, name: names.size === 1 ? names.values().next().value : '' };
+      tiers.set(tierKey, tiers.has(tierKey) && JSON.stringify(tiers.get(tierKey)) !== JSON.stringify(tier) ? null : tier);
     }
-    for (const [key, value] of result) {
-      if (!value) result.delete(key);
+    for (const [key, value] of summary) {
+      if (!value) summary.delete(key);
     }
-    cache.set(panel, result);
+    const result = { summary, tiers };
+    cache.set(panelId, result);
     return result;
+  }
+  return {
+    panel,
+    preview(displayKey) {
+      if (!preview) {
+        preview = new Map();
+        for (const key of localGroups.keys()) {
+          for (const [display, match] of panel(key).summary) {
+            const previous = preview.get(display);
+            if (!preview.has(display)) preview.set(display, match);
+            else if (JSON.stringify(previous) !== JSON.stringify(match)) preview.set(display, null);
+          }
+        }
+      }
+      return preview.get(displayKey);
+    },
   };
 }

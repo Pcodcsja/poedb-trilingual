@@ -5,7 +5,7 @@ export const SITES = {
   poe2: { host: 'poe2db.tw', cdn: 'cdn.poe2db.tw', name: 'PoE2DB', prefix: 'autocompletecb' },
 };
 export const FONT_SIZES = [14, 15, 16, 18, 20, 22];
-export const DEFAULTS = { fontSize: 15, bilingualModifiers: false, recordHistory: true, followSite: true, site: 'poe2' };
+export const DEFAULTS = { fontSize: 15, bilingual: true, recordHistory: true, followSite: true, site: 'poe2' };
 
 function getUrl(value, base) {
   try {
@@ -71,7 +71,7 @@ export function catalogFiles(script, site) {
   return files;
 }
 
-const collapse = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const collapse = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 export const entryKey = path => path.normalize('NFC').toLowerCase();
 export const favoriteStorageKey = site => `favorites:${site}`;
 

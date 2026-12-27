@@ -505,7 +505,7 @@ async function renderCatalog(keepResults = false) {
   if (previewHover && list.contains(previewHover.target)) stopPreview();
   list.replaceChildren(...items.map(item => resultCard(item, site)));
   if (!items.length && result.status.count && !result.refreshPending) {
-    list.append(empty('暂无匹配词条', '试试另一种语言或更短的关键词。'));
+    list.append(empty('暂无匹配词条', '试试拼音、其他语种或更短的关键词。'));
   }
 }
 

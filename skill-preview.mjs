@@ -165,6 +165,7 @@ export function parseNativePreview(html, sourceUrl) {
   if (!card) return null;
   const wrapper = document.createElement('div');
   wrapper.className = 'd-flex flex-wrap';
+  if (card.closest('.tab-pane#Deferred')) wrapper.dataset.poedbDeferred = '';
   wrapper.append(safeCopy(card, sourceUrl));
   const image = card.parentElement?.querySelector(':scope > .itemboximage');
   if (image) wrapper.append(safeCopy(image, sourceUrl));
